@@ -164,22 +164,16 @@ export function createTaskActions(ctx) {
       item.doneAt = item.done ? new Date().toISOString() : null
     }
 
-    const fields = diffFields(before, item, { text: '내용', done: '완료' })
-    // done은 true/false 원값을 그대로 보여주면("완료: false → true") 사용자에게 의미가
-    // 없어 자연스러운 말로 바꾼다 — 체크(완료로 바뀜)는 굳이 이전 상태를 말할 필요가
-    // 없어 "완료"만, 체크 해제(되돌림)는 "완료 → 미완료"처럼 되돌아간 티를 낸다.
-    const parts = []
-    if (fields.text) parts.push(formatFieldDiff({ text: fields.text }))
-    if (fields.done) parts.push(fields.done.to ? '완료' : '완료 → 미완료')
-    const summary = parts.join(', ')
-    // 완료체크만 한 경우(text는 안 바뀜) summary만으로는 어느 항목인지 알 수 없다 —
-    // 그때만 항목 내용을 앞에 붙인다(내용이 바뀐 경우는 summary 자체에 이전/이후 내용이
-    // 다 나오니 중복해서 붙이지 않는다).
-    const detail = fields.text ? summary : `${item.text}: ${summary}`
-    logChange('작업 체크리스트', task.title, 'update', detail, {
-      refId: `${taskId}:${itemId}`,
-      fields,
-    })
+    // 완료체크/해제는 변경 이력에 남기지 않는다 — 그 화면에서 체크박스를 다시 눌러 바로 되돌릴 수
+    // 있는 단순 토글이라, 남기면 이력이 체크 기록으로 뒤덮여 정작 되돌릴 변경을 찾기 어려워진다.
+    // 항목 내용(text)을 고친 경우만 이력에 남긴다(이전 내용을 되돌릴 수 있음).
+    const fields = diffFields(before, item, { text: '내용' })
+    if (fields.text) {
+      logChange('작업 체크리스트', task.title, 'update', formatFieldDiff({ text: fields.text }), {
+        refId: `${taskId}:${itemId}`,
+        fields,
+      })
+    }
 
     await persist('tasks')
   }
