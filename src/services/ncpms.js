@@ -242,6 +242,21 @@ function parsePestStages(configStr) {
   return stages
 }
 
+// 위험 단계 구간: pestConfigStr을 '|'로 나눈 항목마다 [단계명, 설명, 색(RRGGBB), 최솟값, 최댓값].
+// 지점 시계열 그래프에서 값이 어느 단계 구간에 있는지 칠하는 데 쓴다.
+function parsePestBands(configStr) {
+  if (!configStr) return []
+  const bands = []
+  for (const entry of decodeURIComponent(configStr).split('|')) {
+    const [name, , color, min, max] = entry.split('!+@+!')
+    const lo = Number(min)
+    const hi = Number(max)
+    if (!name?.trim() || !Number.isFinite(lo) || !Number.isFinite(hi) || min === '' || max === '') continue
+    bands.push({ name: name.replaceAll('&nbsp;', ' ').trim(), color: `#${(color || 'CCCCCC').trim()}`, min: lo, max: hi })
+  }
+  return bands
+}
+
 function formatDriveDate(dt) {
   // YYYYMMDDHH → YYYY-MM-DD HH:00
   if (!dt || dt.length < 8) return dt ?? ''
@@ -259,6 +274,9 @@ export function normalizePrediction(data) {
       const currentStage = riskIdx > 0 ? (stages[stages.length - riskIdx] ?? null) : null
       return {
         code: m.dbyhsMdlCode,
+        fieldCode: (m.fieldCode ?? '').trim(),
+        drveCycle: m.drveCycle,
+        bands: parsePestBands(m.pestConfigStr),
         name: decodeURIComponent(m.dbyhsMdlNm),
         riskIdx,
         stageCount: stages.length,
@@ -268,6 +286,94 @@ export function normalizePrediction(data) {
         lastRun: formatDriveDate(m.nowDrveDatetm),
       }
     })
+}
+
+// ─── 병해충예측 지점자료 (SVC32) ─────────────────────────────
+// SVC32: 지점자료예측조회 — 한 지점(위도·경도)의 모형별 예측값 시계열.
+// 매뉴얼상 AJAX 위젯 전용이지만, 위젯 스크립트(openapi_fore_ajax_point.js)가 부르는 mode 파라미터로
+// JSON을 직접 조회할 수 있다:
+//   mode=init                      → 모형 목록(SVC31과 같은 pestModelByKncrList)
+//   mode=getVworldJibun2coord&q=…  → 주소의 위경도 {EPSG_4326_Y(위도), EPSG_4326_X(경도), JUSO}
+//   mode=getPointData&fieldCode&drveCycle&longitude&latitude&sDate&eDate(YYYY-MM-DD)
+//                                  → pointListData [{ fileTime(YYYYMMDDHH), value }]
+// 조회 기간은 30일 이내여야 하고, 모형의 정보제공기간(drveBegin~End) 밖이면 빈 목록이 온다.
+// value -999.0은 결측이다.
+const POINT_DEFAULT_ADDRESS = '제주특별자치도 서귀포시 하원동'
+const POINT_DAYS = 30
+
+export async function geocodePoint(address = POINT_DEFAULT_ADDRESS) {
+  const data = await ncpmsFetch('SVC32', {
+    mode: 'getVworldJibun2coord',
+    q: address,
+    domain: 'ncpms.rda.go.kr',
+    output: 'xml',
+    epsg: 'EPSG:4326',
+  })
+  const svc = data?.service
+  const latitude = Number(svc?.EPSG_4326_Y)
+  const longitude = Number(svc?.EPSG_4326_X)
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    throw new Error(`주소의 좌표를 찾을 수 없습니다: ${address}`)
+  }
+  return { latitude, longitude, address: svc?.JUSO || address }
+}
+
+function isoDate(date) {
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+// 한 모형의 지점 예측값 시계열(결측 제외). drveCycle 0 = 시간별, 1 = 일별.
+export async function getPointForecast({ fieldCode, drveCycle, latitude, longitude, sDate, eDate }) {
+  const data = await ncpmsFetch('SVC32', {
+    mode: 'getPointData',
+    fieldCode,
+    drveCycle,
+    longitude,
+    latitude,
+    sDate,
+    eDate,
+  })
+  const list = Array.isArray(data?.service?.pointListData) ? data.service.pointListData : []
+  return list
+    .map((p) => ({ t: String(p.fileTime), v: Number(String(p.value).trim()) }))
+    .filter((p) => Number.isFinite(p.v) && p.v !== -999)
+}
+
+// 예측 모형 목록(normalizePrediction 결과)의 모형별 지점 시계열 — 최근 30일. 시스템 관리의
+// "최신 정보 가져오기"가 예측 목록과 함께 받아 공유 캐시('pest:point')에 올린다.
+export async function getPointSeries(models, address = POINT_DEFAULT_ADDRESS) {
+  const point = await geocodePoint(address)
+  const end = new Date()
+  const start = new Date(end.getTime() - (POINT_DAYS - 1) * 86400000)
+  const sDate = isoDate(start)
+  const eDate = isoDate(end)
+  const series = {}
+  for (const m of models) {
+    if (!m.fieldCode) continue
+    try {
+      // 모형 수가 적고(감귤 6개) 서버 부하를 피하려고 순차 호출한다.
+      // eslint-disable-next-line no-await-in-loop
+      series[m.code] = await getPointForecast({
+        fieldCode: m.fieldCode,
+        drveCycle: m.drveCycle,
+        latitude: point.latitude,
+        longitude: point.longitude,
+        sDate,
+        eDate,
+      })
+    } catch (e) {
+      console.warn('[ncpms] 지점 예측값 조회 실패', m.name, e)
+      series[m.code] = []
+    }
+  }
+  return { address: point.address, latitude: point.latitude, longitude: point.longitude, sDate, eDate, series }
+}
+
+export function getPointSeriesFromCache() {
+  const cached = loadCache('pest:point')
+  if (!cached) return null
+  return { result: cached.data, fetchedAt: cached.fetchedAt }
 }
 
 // ─── 병해충예찰 ──────────────────────────────────────────────

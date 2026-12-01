@@ -1,10 +1,14 @@
 <script setup>
 import { ref, onMounted } from 'vue'
-import { getPrediction, normalizePrediction, getPredictionFromCache } from '../services/ncpms.js'
+import {
+  getPrediction, normalizePrediction, getPredictionFromCache,
+  getPointSeries, getPointSeriesFromCache,
+} from '../services/ncpms.js'
 import { useLocaleStore } from '../stores/localeStore'
 import { useFarmsStore } from '../stores/farmsStore.js'
 import { withCache } from '../services/cache.js'
 import CacheStatusBanner from './CacheStatusBanner.vue'
+import PestPointChart from './PestPointChart.vue'
 
 const localeStore = useLocaleStore()
 const farmsStore = useFarmsStore()
@@ -14,6 +18,8 @@ const error = ref('')
 const cacheInfo = ref(null) // { error, fetchedAt } | null
 
 const predItems = ref([])
+// 모형 코드 → 지점 예측값 시계열(SVC32). 예측 목록과 같은 방식으로 캐시·공유된다('pest:point').
+const pointData = ref(null) // { address, sDate, eDate, series } | null
 
 function loadCachedPrediction() {
   cacheInfo.value = null
@@ -24,6 +30,7 @@ function loadCachedPrediction() {
   } else {
     predItems.value = []
   }
+  pointData.value = getPointSeriesFromCache()?.result ?? null
 }
 
 async function fetchPrediction() {
@@ -36,10 +43,21 @@ async function fetchPrediction() {
     )
     predItems.value = normalizePrediction(result)
     cacheInfo.value = { error: fromCache ? cacheError : null, fetchedAt }
+    await fetchPoint()
   } catch (e) {
     error.value = e.message
   } finally {
     loading.value = false
+  }
+}
+
+// 지점 시계열은 부가 정보라서, 실패해도 예측 목록 표시는 그대로 둔다.
+async function fetchPoint() {
+  try {
+    const { result } = await withCache('pest:point', () => getPointSeries(predItems.value))
+    pointData.value = result
+  } catch (e) {
+    console.warn('[PestPredictionPanel] 지점 예측값 조회 실패', e)
   }
 }
 
@@ -88,8 +106,18 @@ onMounted(() => {
       <p class="muted text-sm" style="margin-top: 0.3rem;">
         예측기간: {{ item.period }} · 최종갱신: {{ item.lastRun }}
       </p>
+      <PestPointChart
+        v-if="pointData?.series && item.code in pointData.series"
+        :points="pointData.series[item.code]"
+        :bands="item.bands"
+        :name="item.name"
+      />
     </li>
   </ul>
+
+  <p v-if="pointData?.address && predItems.length" class="muted text-sm" style="margin-top: 0.5rem;">
+    지점 예측값 기준 위치: {{ pointData.address }} · 조회 기간 {{ pointData.sDate }} ~ {{ pointData.eDate }}
+  </p>
 
   <p v-if="loading" class="muted" style="margin-top: 0.75rem;">
     {{ localeStore.t('pest.loading') }}

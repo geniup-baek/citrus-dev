@@ -99,6 +99,6 @@ let sharedCachesPulled = false
 export function pullAllSharedCaches() {
   if (sharedCachesPulled) return
   sharedCachesPulled = true
-  ;['pesticide:all', 'pesticide:manual', 'pesticide:detail-index', 'pest:diseases:all', 'pest:pathogens:all', 'pest:insects:all', 'pest:prediction']
+  ;['pesticide:all', 'pesticide:manual', 'pesticide:detail-index', 'pest:diseases:all', 'pest:pathogens:all', 'pest:insects:all', 'pest:prediction', 'pest:point']
     .forEach((key) => pullSharedCache(key))
 }
