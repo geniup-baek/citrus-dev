@@ -4,10 +4,16 @@
 // 응답 구조: { "service": { "totalCount": N, "list": [...] } }
 // 오류 구조: { "service": { "errorCode": "ERR_XXX", "errorMsg": "..." } }
 //
-// 확인된 서비스 코드 (감귤 기준):
-//   SVC02 - 병해 검색 (requires cropName)
-//   SVC03 - 해충 검색 (requires cropName)
-//   SVC17~SVC25 - 예측·예찰 (ERR_104: 추가 권한 신청 필요)
+// 이 파일이 사용하는 서비스 코드 (감귤 기준, 각 함수 위 주석에 필수 파라미터가 있다):
+//   SVC01 - 병 검색            SVC05 - 병 상세정보
+//   SVC02 - 병원체 검색        SVC06 - 병원체 상세정보
+//   SVC03 - 해충 검색          SVC07 - 해충 상세정보
+//   SVC31 - 병해충예측지도 (감귤 예측 모델 목록 + 현재 위험 단계)
+//   SVC51 - 병해충예찰검색 (연도별 예찰 목록)
+//   SVC52 - 병해충예찰검색상세 (시도별)
+//   SVC53 - 병해충예찰검색상세 (시군구별)
+// ※ 예전엔 예측·예찰을 SVC17~SVC25로 보고 "ERR_104(추가 권한 신청 필요)"라고 적어 뒀지만, 실제로
+//   예측은 SVC31, 예찰은 SVC51~53을 쓰며 이미 구현돼 있다(SVC17~25는 쓰지 않는다).
 
 import { saveCache, loadCache, pushSharedCache } from './cache.js'
 
